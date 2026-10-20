@@ -14,7 +14,11 @@
 
 	// Make translations reactive
 	$: currentLocale = $locale;
-	$: categoryText = location.category ? $_(`categories.${location.category.toLowerCase()}`) : '-';
+	$: categoryKey = location.category ? `categories.${location.category.toLowerCase()}` : null;
+	// Fall back to the raw category if there is no translation, instead of showing the i18n key
+	$: categoryText = categoryKey
+		? $_(categoryKey, { default: location.category ?? '-' })
+		: '-';
 	$: descriptionLabel = $_('location.description');
 	$: recommendedBooksTitle = $_('location.recommendedBooks.title');
 	$: recommendedBooksBy = $_('location.recommendedBooks.by');

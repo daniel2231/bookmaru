@@ -171,6 +171,7 @@
 		"library": "Library",
 		"bookstore": "Bookstore",
 		"public_space": "Public space",
+		"cultural_space": "Cultural space",
 		"university": "University",
 		"community_center": "Community center",
 		"other": "Other"
