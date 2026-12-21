@@ -120,10 +120,7 @@
 	"search": {
 		"placeholder": "Search locations...",
 		"noResults": "No results found for",
-		"clearSearch": "Clear search",
-		"loadMore": "Load More",
-		"loadingMore": "Loading more...",
-		"remaining": "remaining"
+		"clearSearch": "Clear search"
 	},
 	"filters": {
 		"allRegions": "All Regions",

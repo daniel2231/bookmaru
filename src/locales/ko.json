@@ -120,10 +120,7 @@
 	"search": {
 		"placeholder": "공간/도시 검색...",
 		"noResults": "검색 결과가 없습니다",
-		"clearSearch": "검색 지우기",
-		"loadMore": "더 보기",
-		"loadingMore": "로딩 중...",
-		"remaining": "개 남음"
+		"clearSearch": "검색 지우기"
 	},
 	"filters": {
 		"allRegions": "전체 지역",
