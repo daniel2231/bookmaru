@@ -19,6 +19,50 @@
 	let submissions: Place[] = [];
 	let processingId: number | null = null;
 
+	type ApproveFailure = {
+		id: number;
+		name: string;
+		message: string;
+		step?: string;
+		status?: number;
+		details?: string;
+		time: string;
+	};
+	const APPROVE_STEP_LABELS: Record<string, string> = {
+		validate: 'Validating request',
+		fetch: 'Loading submission from database',
+		translate: 'Translating (Supabase edge function)',
+		update: 'Saving approval to database',
+		network: 'Contacting the server',
+		unknown: 'Unexpected server error'
+	};
+	let approveFailure: ApproveFailure | null = null;
+	let failedApproveIds: number[] = [];
+	let successMessage: string | null = null;
+	let approveFeedbackEl: HTMLElement | undefined;
+
+	function submissionName(submission: Place | undefined) {
+		if (!submission) return '';
+		return (
+			(submission.original_language === 'ko' ? submission.name_ko : submission.name_en) ??
+			submission.name_en ??
+			submission.name_ko ??
+			''
+		);
+	}
+
+	/** Read a response body as JSON, falling back to raw text (e.g. HTML from a gateway error). */
+	async function readResponseBody(
+		response: Response
+	): Promise<{ json: Record<string, unknown> | null; text: string }> {
+		const text = await response.text();
+		try {
+			return { json: JSON.parse(text), text };
+		} catch {
+			return { json: null, text };
+		}
+	}
+
 	// Get localized region for display
 	$: currentLocale = $locale;
 
@@ -214,29 +258,93 @@
 
 	async function approveSubmission(id: number) {
 		processingId = id;
+		approveFailure = null;
+		successMessage = null;
+		const name = submissionName(submissions.find((submission) => submission.id === id));
+
 		try {
-			const response = await fetch('/api/approve-submission', {
-				method: 'POST',
-				headers: {
-					'Content-Type': 'application/json'
-				},
-				body: JSON.stringify({ id })
-			});
-
-			const result = await response.json();
-
-			if (!response.ok) {
-				throw new Error(result.error || 'Failed to approve submission');
+			let response: Response;
+			try {
+				response = await fetch('/api/approve-submission', {
+					method: 'POST',
+					headers: {
+						'Content-Type': 'application/json'
+					},
+					body: JSON.stringify({ id })
+				});
+			} catch (err) {
+				throw {
+					message: 'Could not reach the server',
+					step: 'network',
+					details: err instanceof Error ? err.message : String(err)
+				};
 			}
+
+			const { json: result, text } = await readResponseBody(response);
+
+			if (!response.ok || !result) {
+				throw {
+					message:
+						(typeof result?.error === 'string' && result.error) ||
+						(response.ok
+							? 'Server returned a response that is not JSON'
+							: `Request failed (HTTP ${response.status} ${response.statusText})`),
+					step: typeof result?.step === 'string' ? result.step : undefined,
+					status: response.status,
+					details:
+						typeof result?.details === 'string'
+							? result.details
+							: result
+								? undefined
+								: text.slice(0, 2000) || undefined
+				};
+			}
+
+			failedApproveIds = failedApproveIds.filter((failedId) => failedId !== id);
+			successMessage = `Approved "${name || `#${id}`}". ${
+				typeof result.message === 'string' ? result.message : ''
+			}`.trim();
 
 			// Reload submissions
 			await loadSubmissions();
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to approve submission';
-			console.error('Error approving submission:', err);
+			const failure = err as Partial<ApproveFailure> | Error;
+			approveFailure = {
+				id,
+				name,
+				message:
+					failure instanceof Error
+						? failure.message
+						: failure.message || 'Failed to approve submission',
+				step: failure instanceof Error ? 'unknown' : failure.step,
+				status: failure instanceof Error ? undefined : failure.status,
+				details: failure instanceof Error ? (failure.stack ?? undefined) : failure.details,
+				time: new Date().toLocaleTimeString()
+			};
+			if (!failedApproveIds.includes(id)) failedApproveIds = [...failedApproveIds, id];
+			console.error('Error approving submission:', approveFailure);
 		} finally {
 			processingId = null;
+			if (approveFailure || successMessage) {
+				// Wait for the panel to render, then bring it into view.
+				requestAnimationFrame(() =>
+					approveFeedbackEl?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+				);
+			}
 		}
+	}
+
+	async function copyApproveFailure() {
+		if (!approveFailure || !browser) return;
+		const f = approveFailure;
+		const lines = [
+			`Approve failed for submission #${f.id}${f.name ? ` (${f.name})` : ''} at ${f.time}`,
+			f.step ? `Step: ${APPROVE_STEP_LABELS[f.step] ?? f.step}` : null,
+			f.status ? `HTTP status: ${f.status}` : null,
+			`Error: ${f.message}`,
+			f.details ? `Details:\n${f.details}` : null
+		].filter(Boolean);
+		await navigator.clipboard.writeText(lines.join('\n'));
 	}
 
 	async function denySubmission(id: number) {
@@ -460,6 +568,85 @@
 				</div>
 			{/if}
 
+			<div bind:this={approveFeedbackEl}>
+				{#if approveFailure}
+					<div
+						role="alert"
+						class="mb-6 rounded-none border border-red-300 bg-red-50 p-4 text-red-800"
+						data-testid="approve-error"
+					>
+						<div class="flex items-start justify-between gap-4">
+							<div>
+								<p class="font-semibold">
+									Could not approve submission #{approveFailure.id}{approveFailure.name
+										? ` — ${approveFailure.name}`
+										: ''}
+								</p>
+								<p class="mt-1">{approveFailure.message}</p>
+							</div>
+							<button
+								on:click={() => (approveFailure = null)}
+								class="text-red-500 hover:text-red-700"
+								aria-label="Dismiss error"
+							>
+								✕
+							</button>
+						</div>
+
+						<dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+							{#if approveFailure.step}
+								<dt class="font-medium">Failed step</dt>
+								<dd>{APPROVE_STEP_LABELS[approveFailure.step] ?? approveFailure.step}</dd>
+							{/if}
+							{#if approveFailure.status}
+								<dt class="font-medium">HTTP status</dt>
+								<dd>{approveFailure.status}</dd>
+							{/if}
+							<dt class="font-medium">Time</dt>
+							<dd>{approveFailure.time}</dd>
+						</dl>
+
+						{#if approveFailure.details}
+							<details class="mt-3" open>
+								<summary class="cursor-pointer text-sm font-medium">Technical details</summary>
+								<pre
+									class="mt-2 max-h-64 overflow-auto bg-white p-3 text-xs whitespace-pre-wrap text-gray-800">{approveFailure.details}</pre>
+							</details>
+						{/if}
+
+						<div class="mt-3 flex gap-2 text-sm">
+							<button
+								on:click={() => approveFailure && approveSubmission(approveFailure.id)}
+								disabled={processingId !== null}
+								class="rounded-none bg-red-600 px-3 py-1 text-white hover:bg-red-700 disabled:opacity-50"
+							>
+								Retry
+							</button>
+							<button
+								on:click={copyApproveFailure}
+								class="rounded-none border border-red-300 bg-white px-3 py-1 hover:bg-red-100"
+							>
+								Copy error
+							</button>
+						</div>
+					</div>
+				{:else if successMessage}
+					<div
+						role="status"
+						class="mb-6 flex items-start justify-between gap-4 rounded-none bg-green-50 p-4 text-green-800"
+					>
+						<span>{successMessage}</span>
+						<button
+							on:click={() => (successMessage = null)}
+							class="text-green-600 hover:text-green-800"
+							aria-label="Dismiss message"
+						>
+							✕
+						</button>
+					</div>
+				{/if}
+			</div>
+
 			{#if submissions.length === 0}
 				<div class="rounded-none bg-white p-8 text-center shadow">
 					<h2 class="text-xl font-semibold text-brand-primary">No pending submissions</h2>
@@ -505,7 +692,11 @@
 							</thead>
 							<tbody class="divide-y divide-gray-200 bg-white">
 								{#each submissions as submission}
-									<tr class="hover:bg-gray-50">
+									<tr
+										class={failedApproveIds.includes(submission.id)
+											? 'bg-red-50 hover:bg-red-100'
+											: 'hover:bg-gray-50'}
+									>
 										<td class="px-6 py-4 whitespace-nowrap">
 											<div class="flex items-center">
 												{#if submission.photos && submission.photos.length > 0}
@@ -550,7 +741,11 @@
 													disabled={processingId === submission.id}
 													class="rounded-none bg-brand-primary px-3 py-1 text-white hover:bg-brand-secondary disabled:opacity-50"
 												>
-													{processingId === submission.id ? 'Processing...' : 'Approve'}
+													{processingId === submission.id
+														? 'Processing...'
+														: failedApproveIds.includes(submission.id)
+															? 'Retry approve'
+															: 'Approve'}
 												</button>
 												<button
 													on:click={() => denySubmission(submission.id)}
