@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import type { Action } from 'svelte/action';
 	import LocationRow from '$lib/LocationRow.svelte';
 	import SearchBar from '$lib/SearchBar.svelte';
 	import TableHeader from '$lib/TableHeader.svelte';
@@ -23,7 +24,6 @@
 	let filteredLocations: UiPlace[] = [...allLocations];
 	let displayedLocations: UiPlace[] = filteredLocations.slice(0, ITEMS_PER_PAGE);
 	let loading = false;
-	let loadingMore = false;
 	let error: string | null = data.loadError ?? null;
 	let searchQuery = '';
 	let currentPage = displayedLocations.length > 0 ? 1 : 0;
@@ -89,9 +89,8 @@
 	}
 
 	function loadMoreLocations(): void {
-		if (loadingMore || !hasMoreData) return;
+		if (!hasMoreData) return;
 
-		loadingMore = true;
 		const startIndex = currentPage * ITEMS_PER_PAGE;
 		const endIndex = startIndex + ITEMS_PER_PAGE;
 		const newLocations = filteredLocations.slice(startIndex, endIndex);
@@ -99,8 +98,32 @@
 		displayedLocations = [...displayedLocations, ...newLocations];
 		currentPage++;
 		hasMoreData = endIndex < filteredLocations.length;
-		loadingMore = false;
 	}
+
+	/**
+	 * Loads the next page when the element scrolls near the viewport.
+	 * The parameter changes after each page, which re-observes the element:
+	 * if it is still on screen (short page, tall window), the next page loads too.
+	 */
+	const infiniteScroll: Action<HTMLElement, number> = (node) => {
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting)) loadMoreLocations();
+			},
+			{ rootMargin: '0px 0px 600px 0px' }
+		);
+		observer.observe(node);
+
+		return {
+			update() {
+				observer.unobserve(node);
+				observer.observe(node);
+			},
+			destroy() {
+				observer.disconnect();
+			}
+		};
+	};
 
 	// Reprocess the server-provided rows when the selected language changes.
 	$: if (rawData.length > 0) {
@@ -162,21 +185,8 @@
 		{/each}
 	</div>
 
-	<!-- Load More Button -->
+	<!-- Infinite scroll: loads the next page when this marker nears the viewport -->
 	{#if hasMoreData}
-		<div class="flex justify-center py-8">
-			<button
-				onclick={loadMoreLocations}
-				disabled={loadingMore}
-				class="rounded-lg bg-brand-primary px-6 py-3 text-white transition-colors hover:bg-brand-secondary disabled:cursor-not-allowed disabled:opacity-50"
-			>
-				{#if loadingMore}
-					{$_('search.loadingMore')}
-				{:else}
-					{$_('search.loadMore')} ({filteredLocations.length - displayedLocations.length}
-					{$_('search.remaining')})
-				{/if}
-			</button>
-		</div>
+		<div use:infiniteScroll={displayedLocations.length} class="h-px" aria-hidden="true"></div>
 	{/if}
 {/if}
