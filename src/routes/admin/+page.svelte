@@ -31,7 +31,6 @@
 	const APPROVE_STEP_LABELS: Record<string, string> = {
 		validate: 'Validating request',
 		fetch: 'Loading submission from database',
-		translate: 'Translating (Supabase edge function)',
 		update: 'Saving approval to database',
 		network: 'Contacting the server',
 		unknown: 'Unexpected server error'
